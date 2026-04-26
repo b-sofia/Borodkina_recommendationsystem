@@ -1,0 +1,71 @@
+import json
+from collections import defaultdict, Counter
+
+def load_sessions(filepath):
+    with open(filepath) as f:
+        lines = f.readlines()
+    sessions = []
+    for line in lines:
+        line = line.strip()
+        if line: sessions.append(json.loads(line))
+    return sessions
+
+def train_test_split(sessions):
+    train_sessions = [session[:-1] for session in sessions]
+    test_targets = [session[-1] for session in sessions]
+    return train_sessions, test_targets
+
+def build_transition_graph(train_sessions):
+    graph = defaultdict(lambda: defaultdict(int))
+    for session in train_sessions:
+        for i in range(len(session) - 1):
+            current = session[i]
+            next_item = session[i + 1]
+            graph[current][next_item] += 1
+    return graph
+
+def get_popular_items(train_sessions, top_k=10):
+    item_counts = Counter()
+    for session in train_sessions:
+        for item in session:
+            item_counts[item] += 1
+    return [item for item, _ in item_counts.most_common(top_k)]
+
+def recommend(last_item, graph, popular_items, k=10):
+    if last_item not in graph: return popular_items[:k]
+    transitions = graph[last_item]
+    sorted_items = sorted(transitions.items(), key=lambda x: x[1], reverse=True)
+    recommendations = [item for item, _ in sorted_items if item != last_item]
+    
+    if len(recommendations) < k:
+        for item in popular_items:
+            if item not in recommendations and item != last_item:
+                recommendations.append(item)
+                if len(recommendations) >= k: break
+    return recommendations[:k]
+
+def hit_at_k(recommendations, true_items, k=10):
+    assert len(recommendations) == len(true_items), \
+        "recommendations и true_items должны совпадать по длине"
+
+    hits = 0
+    for recs, true_item in zip(recommendations, true_items):
+        if true_item in recs[:k]: hits += 1
+    return hits / len(true_items)
+
+sessions = load_sessions("sessions.jsonl")
+train_sessions, test_targets = train_test_split(sessions)
+graph = build_transition_graph(train_sessions)
+popular_items = get_popular_items(train_sessions, top_k=10)
+last_items = [s[-1] for s in train_sessions]
+recommendations = [recommend(last, graph, popular_items, k=10) for last in last_items]
+model_score = hit_at_k(recommendations, test_targets, k=10)
+baseline_recs = [popular_items[:10] for _ in test_targets]
+baseline_score = hit_at_k(baseline_recs, test_targets, k=10)
+
+print(f"Модель Hit@10: {model_score:.4f}")
+print(f"Бейзлайн Hit@10: {baseline_score:.4f}")
+print(f"Разница: {model_score - baseline_score:.4f}")
+
+if model_score > baseline_score: print("Модель лучше бейзлайна")
+else: print("Модель хуже бейзлайна")
